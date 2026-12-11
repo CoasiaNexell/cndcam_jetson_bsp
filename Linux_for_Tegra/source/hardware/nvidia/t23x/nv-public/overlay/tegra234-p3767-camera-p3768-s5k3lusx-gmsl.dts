@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+/*
+ * Picks the S5K3LUSX overlay for the camera board revision. S5K3LU_BOARD_ES or
+ * S5K3LU_BOARD_CS is set by the overlay Makefile from "make BOARD=ES|CS"
+ * (build_all.sh --board); none set means ES. The dtbo keeps this file's name
+ * either way, so extlinux.conf needs no change.
+ *
+ *   ES: deserializer 0x48; link A = node A (VC0, /dev/video100)
+ *   CS: deserializer moved to 0x4A; the link with the board EEPROM = node A
+ *       (VC0, /dev/video101)
+ *
+ * Must agree with the BOARD nv_s5k3lu.ko was built with (s5k3lu_serdes.h).
+ */
+#if defined(S5K3LU_BOARD_ES) && defined(S5K3LU_BOARD_CS)
+#error "set only one of S5K3LU_BOARD_ES / S5K3LU_BOARD_CS"
+#elif defined(S5K3LU_BOARD_CS)
+#include "tegra234-p3767-camera-p3768-s5k3lusx-gmsl_CS.dts"
+#else
+#include "tegra234-p3767-camera-p3768-s5k3lusx-gmsl_ES.dts"
+#endif

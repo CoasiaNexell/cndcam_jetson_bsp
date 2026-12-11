@@ -1,0 +1,995 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+/dts-v1/;
+/plugin/;
+
+#define CAM0_RST	TEGRA234_MAIN_GPIO(H, 3)
+#define CAM0_PWDN	TEGRA234_MAIN_GPIO(H, 6)
+#define CAM1_PWDN	TEGRA234_MAIN_GPIO(AC, 0)
+#define CAM_I2C_MUX	TEGRA234_AON_GPIO(CC, 3)
+
+#include <dt-bindings/tegra234-p3767-0000-common.h>
+
+/ {
+	overlay-name = "Camera S5K3LUSX GMSL Dual";
+	jetson-header-name = "Jetson 24pin CSI Connector";
+	compatible = JETSON_COMPATIBLE_P3768;
+
+	/*
+	 * Two S5K3LUSX03 RAW10 cameras: MAX96717 x2 -> MAX9296A (strap 0x48, moved
+	 * to 0x4A by the driver), aggregated on DES Port A (4-lane) -> Tegra CSI
+	 * port C. The link with the board EEPROM is node A (VC0), the other node B
+	 * (VC1). The driver brings up the serdes (no max9296 nodes).
+	 */
+	/*
+	 * Per-mode timing must match s5k3lu_mode_tbls.h and the modeN order is the
+	 * mode_table[] index.
+	 */
+	/*
+	 * Sensor orientation 0x0101 = 0x00 (no mirror, no flip), so pixel_phase is
+	 * "grbg"; it must match S5K3LU_ORIENTATION in s5k3lu_mode_tbls.h.
+	 * CS camera board revision, included on BOARD by
+	 * tegra234-p3767-camera-p3768-s5k3lusx-gmsl.dts; it must match the BOARD
+	 * nv_s5k3lu.ko is built with.
+	 */
+	/*
+	 * fps = pix_clk_hz / (line_length x frame_length). pix_clk 840 MHz for the
+	 * binned modes, 960 MHz for mode5. Binned line_length >= 4376 clocks, mode5
+	 * >= 10720.
+	 */
+	/*
+	 * The frame_rate range is refreshed only at stream start, so the first stream
+	 * after a sensor_mode change is clamped to the previous mode's max_framerate.
+	 * Warm up each node once.
+	 */
+	/*
+	 * min_framerate: below it line_length overflows 16 bits (the driver slows a
+	 * mode by stretching the line; vblank must stay under ~45 ms).
+	 */
+	/* /dev/videoN is pinned by nvidia,video-index in tegra-capture-vi. */
+	/*
+	 * Must match s5k3lu_serdes.h: node A host 0x11 / ser 0x41, node B 0x12 / 0x42
+	 * (sensor 0x10). reg binds, not the node name; node B needs b1 = 1.
+	 */
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			tegra-capture-vi {
+				num-channels = <2>;
+				ports {
+					#address-cells = <1>;
+					#size-cells = <0>;
+					vi_port0: port@0 {
+						reg = <0>;
+						s5k3lu_vi_in0: endpoint {
+							/*
+							 * Pins this channel to /dev/video101 (graph.c
+							 * tegra_vi_graph_video_index); without it probe
+							 * order decides. A taken number moves to the next
+							 * free one. VC0 = node A = the link with the board
+							 * EEPROM: video101; VC1 = node B: video100.
+							 */
+							nvidia,video-index = <101>;
+							vc-id = <0>;
+							port-index = <2>;
+							bus-width = <4>;
+							remote-endpoint = <&s5k3lu_csi_out0>;
+						};
+					};
+					vi_port1: port@1 {
+						reg = <1>;
+						s5k3lu_vi_in1: endpoint {
+							nvidia,video-index = <100>;	/* see port@0 */
+							vc-id = <1>;
+							port-index = <2>;
+							bus-width = <4>;
+							remote-endpoint = <&s5k3lu_csi_out1>;
+						};
+					};
+				};
+			};
+
+			tegra-camera-platform {
+				compatible = "nvidia, tegra-camera-platform";
+				modules {
+					cam_module0: module0 {
+						badge = "s5k3lu_rear_linka";
+						position = "rear";
+						orientation = "1";
+						cam_module0_drivernode0: drivernode0 {
+							pcl_id = "v4l2_sensor";
+							sysfs-device-tree = "/sys/firmware/devicetree/base/bus@0/cam_i2cmux/i2c@1/s5k3lu_a@11";
+						};
+					};
+					cam_module1: module1 {
+						badge = "s5k3lu_rear_linkb";
+						position = "rear";
+						orientation = "1";
+						cam_module1_drivernode0: drivernode0 {
+							pcl_id = "v4l2_sensor";
+							sysfs-device-tree = "/sys/firmware/devicetree/base/bus@0/cam_i2cmux/i2c@1/s5k3lu_b@12";
+						};
+					};
+				};
+			};
+
+			bus@0 {
+				host1x@13e00000 {
+					nvcsi@15a00000 {
+						num-channels = <2>;
+						#address-cells = <1>;
+						#size-cells = <0>;
+						csi_chan0: channel@0 {
+							reg = <0>;
+							ports {
+								#address-cells = <1>;
+								#size-cells = <0>;
+								csi_chan0_port0: port@0 {
+									reg = <0>;
+									s5k3lu_csi_in0: endpoint@0 {
+										port-index = <2>;
+										bus-width = <4>;
+										remote-endpoint = <&s5k3lu_out0>;
+									};
+								};
+								csi_chan0_port1: port@1 {
+									reg = <1>;
+									s5k3lu_csi_out0: endpoint@1 {
+										remote-endpoint = <&s5k3lu_vi_in0>;
+									};
+								};
+							};
+						};
+						csi_chan1: channel@1 {
+							reg = <1>;
+							ports {
+								#address-cells = <1>;
+								#size-cells = <0>;
+								csi_chan1_port0: port@0 {
+									reg = <0>;
+									s5k3lu_csi_in1: endpoint@0 {
+										port-index = <2>;
+										bus-width = <4>;
+										remote-endpoint = <&s5k3lu_out1>;
+									};
+								};
+								csi_chan1_port1: port@1 {
+									reg = <1>;
+									s5k3lu_csi_out1: endpoint@1 {
+										remote-endpoint = <&s5k3lu_vi_in1>;
+									};
+								};
+							};
+						};
+					};
+				};
+
+				cam_i2cmux {
+					status = "okay";
+					compatible = "i2c-mux-gpio";
+					#address-cells = <1>;
+					#size-cells = <0>;
+					mux-gpios = <&gpio_aon CAM_I2C_MUX GPIO_ACTIVE_HIGH>;
+					i2c-parent = <&cam_i2c>;
+
+					i2c@0 {
+					};
+
+					i2c@1 {
+						status = "okay";
+						reg = <1>;
+						#address-cells = <1>;
+						#size-cells = <0>;
+
+						s5k3lu_a: s5k3lu_a@11 {
+							compatible = "samsung,s5k3lu";
+							/* host alias; link-A SER translates it to 0x10 */
+							reg = <0x11>;
+
+							/*
+							 * Dual Sync role. One master + one slave on GPIO_1;
+							 * the two nodes must differ. The DES FSYNC generator
+							 * is not used (it stops CSI). Off: dual_sync=0.
+							 */
+							nexell,dual-sync-role = "master";
+							physical_w = "5.4";
+							physical_h = "3.0";
+							sensor_model = "s5k3lu";
+							use_sensor_mode_id = "true";
+							reset-gpios = <&gpio CAM1_PWDN GPIO_ACTIVE_HIGH>;
+							/* Mirror s5k3lu_serdes.h. ser-addr is the
+							 * translated SER (not 0x40); the driver uses it
+							 * for EEPROM WP and bus rate. */
+							dser-addr = <0x4a>;	/* moved from strap 0x48 by the driver */
+							ser-addr = <0x41>;
+							/*
+							 * Board 24AA128: host alias the SER translates to
+							 * 0x50 (S5K3LU_EEPROM_A_ADDR -- change both). Never
+							 * 0x50 itself: both links would answer.
+							 */
+							has-eeprom;
+							eeprom-addr = <0x54>;
+							/*
+							 * Module GT24P64H at its relocated non-volatile
+							 * address (ships at 0x50, which collides). Driver:
+							 * 0x0000-0x0FFF read-only, 0x1000-0x1FFF user.
+							 */
+							module-eeprom-addr = <0x51>;
+							channel = <1>;
+
+							/*
+							 * Present: 0x020D = 1, per-channel digital gain
+							 * (sensor-side WB, raw pipeline with no ISP).
+							 * Absent: mode 0, for an ISP. Override:
+							 * digital_gain_mode=1.
+							 */
+							nexell,isp-bypass;
+
+							/*
+							 * Mode-1 balance, x256, REGISTER order Gr R B Gb (not
+							 * Bayer); smallest entry 256. Measure on a white
+							 * wall, not printed grey; redo when lighting changes.
+							 */
+							nexell,digital-gain-balance = <256 554 409 256>;
+
+							/*
+							 * Stereo profiles: when the module EEPROM's
+							 * stereo_model matches, nexell,s<N>mm-* override the
+							 * bare defaults, which are the 60 mm fallback.
+							 * Exposure/gain must match on both nodes.
+							 */
+
+							/* stereo_60mm: equal to the bare defaults; keep in step */
+							nexell,s60mm-digital-gain-balance = <256 554 409 256>;
+
+							/*
+							 * stereo_20mm: used only when the EEPROM says
+							 * stereo_20mm; otherwise the bare (60 mm) values run.
+							 */
+							/*
+							 * 20 mm gain is per mode (nexell,s20mm-gain, auto
+							 * split). Do not add s20mm-manual-gain: it makes
+							 * set_gain() a no-op and the per-mode gains die.
+							 */
+							nexell,s20mm-digital-gain-balance = <256 547 406 256>;
+
+							mode3 { /* S5K3LU_MODE_1920X1080 (RAW10, 30 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1920";
+								active_h = "1080";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "19690";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "30000000";	/* 30.00 fps = 840.00e6 / (19690 x 1422) */
+								step_framerate = "1";
+								default_framerate = "30000000";	/* must be <= max_framerate */
+								min_exp_time = "165";	/* us (7 lines x 23.441 us) */
+								max_exp_time = "32000";	/* us (FLL-22 ceiling is 32817 us) */
+								step_exp_time = "1";
+								default_exp_time = "19188";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <19188>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <32000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode2 { /* S5K3LU_MODE_1920X1440 (RAW10, 30 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1920";
+								active_h = "1440";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "16422";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "30000000";	/* 30.00 fps = 840.00e6 / (16422 x 1705) */
+								step_framerate = "1";
+								default_framerate = "30000000";	/* must be <= max_framerate */
+								min_exp_time = "137";	/* us (7 lines x 19.550 us) */
+								max_exp_time = "32000";	/* us (FLL-22 ceiling is 32902 us) */
+								step_exp_time = "1";
+								default_exp_time = "19188";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <19188>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <32000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode1 { /* S5K3LU_MODE_2000X1500 (RAW10, 30 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "2000";
+								active_h = "1500";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "16422";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "30000000";	/* 30.00 fps = 840.00e6 / (16422 x 1705) */
+								step_framerate = "1";
+								default_framerate = "30000000";	/* must be <= max_framerate */
+								min_exp_time = "137";	/* us (7 lines x 19.550 us) */
+								max_exp_time = "32000";	/* us (FLL-22 ceiling is 32902 us) */
+								step_exp_time = "1";
+								default_exp_time = "16000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <16000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <32000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode5 { /* S5K3LU_MODE_1280X720 (RAW10, 60 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1280";
+								active_h = "720";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "15555";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "60000000";	/* 60.00 fps = 840.00e6 / (15555 x 900) */
+								step_framerate = "1";
+								default_framerate = "60000000";	/* must be <= max_framerate */
+								min_exp_time = "130";	/* us (7 lines x 18.517 us) */
+								max_exp_time = "16000";	/* us (FLL-22 ceiling is 16258 us) */
+								step_exp_time = "1";
+								default_exp_time = "16000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <16000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <16000>;	/* 20 mm */
+								nexell,s20mm-gain     = <3000>;	/* 20 mm, x30 */
+								embedded_metadata_height = "0";
+							};
+
+							mode6 { /* S5K3LU_MODE_640X480 (RAW10, 120 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "640";
+								active_h = "480";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "11666";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "9000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "120000000";	/* 120.00 fps = 840.00e6 / (11666 x 600) */
+								step_framerate = "1";
+								default_framerate = "120000000";	/* must be <= max_framerate */
+								min_exp_time = "98";	/* us (7 lines x 13.889 us) */
+								max_exp_time = "8000";	/* us (FLL-22 ceiling is 8028 us) */
+								step_exp_time = "1";
+								default_exp_time = "8000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <8000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <8000>;	/* 20 mm */
+								nexell,s20mm-gain     = <6400>;	/* 20 mm, x64 -- max_gain_val 천장.
+								 * 120 fps 는 노출이 8 ms 에 묶여 x30 으로는 99% 분위가
+								 * 309/1023 로 어둡다. 측정: x30 -> 309, x64 -> 580,
+								 * 포화는 x64 에서도 0%. mode3 수준(785)에는 x90 이
+								 * 필요한데 천장이 x64 라 약 0.5 스톱 모자란다.
+								 * x64 = 아날로그 x16 x 디지털 x4 로 디지털 상한이다. */
+								embedded_metadata_height = "0";
+							};
+							mode0 { /* S5K3LU_MODE_4000X3000 (RAW10, 28 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "4000";
+								active_h = "3000";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "10720";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "960000000";	/* 12M only (0x0300 = 7); must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "400";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "3000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "28000000";	/* 28.00 fps = 960.00e6 / (10720 x 3198) */
+								step_framerate = "1";
+								default_framerate = "28000000";	/* must be <= max_framerate */
+								min_exp_time = "78";	/* us (7 lines x 11.167 us) */
+								max_exp_time = "35000";	/* us (FLL-22 ceiling is 35465 us) */
+								step_exp_time = "1";
+								default_exp_time = "34000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <34000>;	/* 60 mm */
+								nexell,s60mm-gain     = <400>;	/* 60 mm, x4 (gain_factor 100) */
+								nexell,s20mm-exp-time = <34000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode4 { /* S5K3LU_MODE_1280X960 (RAW10, 60 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1280";
+								active_h = "960";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "12500";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "60000000";	/* 60.00 fps = 840.00e6 / (12500 x 1120) */
+								step_framerate = "1";
+								default_framerate = "60000000";	/* must be <= max_framerate */
+								min_exp_time = "104";	/* us (7 lines x 14.881 us) */
+								max_exp_time = "16000";	/* us (FLL-22 ceiling is 16339 us) */
+								step_exp_time = "1";
+								default_exp_time = "16000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <16000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <16000>;	/* 20 mm */
+								nexell,s20mm-gain     = <3000>;	/* 20 mm, x30 */
+								embedded_metadata_height = "0";
+							};
+
+
+							ports {
+								#address-cells = <1>;
+								#size-cells = <0>;
+								port@0 {
+									reg = <0>;
+									s5k3lu_out0: endpoint {
+										status = "okay";
+										port-index = <2>;
+										bus-width = <4>;
+										remote-endpoint = <&s5k3lu_csi_in0>;
+									};
+								};
+							};
+						};
+
+						s5k3lu_b: s5k3lu_b@12 {
+							compatible = "samsung,s5k3lu";
+							/* Node B is only usable when s5k3lu_serdes.h has
+							 * b1 = 1. Flip both together. */
+							status = "okay";
+							/* Tegra-side address = link-B translator source */
+							reg = <0x12>;
+
+							/*
+							 * Dual Sync role. One master + one slave on GPIO_1;
+							 * the two nodes must differ. The DES FSYNC generator
+							 * is not used (it stops CSI). Off: dual_sync=0.
+							 */
+							nexell,dual-sync-role = "slave";
+							physical_w = "5.4";
+							physical_h = "3.0";
+							sensor_model = "s5k3lu";
+							use_sensor_mode_id = "true";
+							reset-gpios = <&gpio CAM1_PWDN GPIO_ACTIVE_HIGH>;
+							dser-addr = <0x4a>;	/* moved from strap 0x48 by the driver */
+							ser-addr = <0x42>;
+							/*
+							 * No board 24AA128 on this node (dropped from the next
+							 * board revision); module EEPROM only.
+							 */
+							module-eeprom-addr = <0x52>;	/* see node A */
+							channel = <1>;
+
+							/*
+							 * Present: 0x020D = 1, per-channel digital gain
+							 * (sensor-side WB, raw pipeline with no ISP).
+							 * Absent: mode 0, for an ISP. Override:
+							 * digital_gain_mode=1.
+							 */
+							nexell,isp-bypass;
+
+							/*
+							 * Mode-1 balance, x256, REGISTER order Gr R B Gb (not
+							 * Bayer); smallest entry 256. Measure on a white
+							 * wall, not printed grey; redo when lighting changes.
+							 */
+							nexell,digital-gain-balance = <256 557 411 256>;
+
+							/*
+							 * Stereo profiles: see node A. Exposure/gain must
+							 * match node A; the driver warns at probe if the two
+							 * modules' stereo_model differ.
+							 */
+
+							/* stereo_60mm: equal to the bare defaults; keep in step */
+							nexell,s60mm-digital-gain-balance = <256 557 411 256>;
+
+							/* stereo_20mm */
+							/*
+							 * 20 mm gain is per mode (nexell,s20mm-gain, auto
+							 * split). Do not add s20mm-manual-gain: it makes
+							 * set_gain() a no-op and the per-mode gains die.
+							 */
+							nexell,s20mm-digital-gain-balance = <256 544 410 256>;
+
+							mode3 { /* S5K3LU_MODE_1920X1080 (RAW10, 30 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1920";
+								active_h = "1080";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "19690";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "30000000";	/* 30.00 fps = 840.00e6 / (19690 x 1422) */
+								step_framerate = "1";
+								default_framerate = "30000000";	/* must be <= max_framerate */
+								min_exp_time = "165";	/* us (7 lines x 23.441 us) */
+								max_exp_time = "32000";	/* us (FLL-22 ceiling is 32817 us) */
+								step_exp_time = "1";
+								default_exp_time = "19188";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <19188>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <32000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode2 { /* S5K3LU_MODE_1920X1440 (RAW10, 30 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1920";
+								active_h = "1440";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "16422";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "30000000";	/* 30.00 fps = 840.00e6 / (16422 x 1705) */
+								step_framerate = "1";
+								default_framerate = "30000000";	/* must be <= max_framerate */
+								min_exp_time = "137";	/* us (7 lines x 19.550 us) */
+								max_exp_time = "32000";	/* us (FLL-22 ceiling is 32902 us) */
+								step_exp_time = "1";
+								default_exp_time = "19188";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <19188>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <32000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode1 { /* S5K3LU_MODE_2000X1500 (RAW10, 30 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "2000";
+								active_h = "1500";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "16422";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "30000000";	/* 30.00 fps = 840.00e6 / (16422 x 1705) */
+								step_framerate = "1";
+								default_framerate = "30000000";	/* must be <= max_framerate */
+								min_exp_time = "137";	/* us (7 lines x 19.550 us) */
+								max_exp_time = "32000";	/* us (FLL-22 ceiling is 32902 us) */
+								step_exp_time = "1";
+								default_exp_time = "16000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <16000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <32000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode5 { /* S5K3LU_MODE_1280X720 (RAW10, 60 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1280";
+								active_h = "720";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "15555";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "60000000";	/* 60.00 fps = 840.00e6 / (15555 x 900) */
+								step_framerate = "1";
+								default_framerate = "60000000";	/* must be <= max_framerate */
+								min_exp_time = "130";	/* us (7 lines x 18.517 us) */
+								max_exp_time = "16000";	/* us (FLL-22 ceiling is 16258 us) */
+								step_exp_time = "1";
+								default_exp_time = "16000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <16000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <16000>;	/* 20 mm */
+								nexell,s20mm-gain     = <3000>;	/* 20 mm, x30 */
+								embedded_metadata_height = "0";
+							};
+
+							mode6 { /* S5K3LU_MODE_640X480 (RAW10, 120 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "640";
+								active_h = "480";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "11666";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "9000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "120000000";	/* 120.00 fps = 840.00e6 / (11666 x 600) */
+								step_framerate = "1";
+								default_framerate = "120000000";	/* must be <= max_framerate */
+								min_exp_time = "98";	/* us (7 lines x 13.889 us) */
+								max_exp_time = "8000";	/* us (FLL-22 ceiling is 8028 us) */
+								step_exp_time = "1";
+								default_exp_time = "8000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <8000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <8000>;	/* 20 mm */
+								nexell,s20mm-gain     = <6400>;	/* 20 mm, x64 -- max_gain_val 천장.
+								 * 120 fps 는 노출이 8 ms 에 묶여 x30 으로는 99% 분위가
+								 * 309/1023 로 어둡다. 측정: x30 -> 309, x64 -> 580,
+								 * 포화는 x64 에서도 0%. mode3 수준(785)에는 x90 이
+								 * 필요한데 천장이 x64 라 약 0.5 스톱 모자란다.
+								 * x64 = 아날로그 x16 x 디지털 x4 로 디지털 상한이다. */
+								embedded_metadata_height = "0";
+							};
+							mode0 { /* S5K3LU_MODE_4000X3000 (RAW10, 28 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "4000";
+								active_h = "3000";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "10720";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "960000000";	/* 12M only (0x0300 = 7); must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "400";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "3000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "28000000";	/* 28.00 fps = 960.00e6 / (10720 x 3198) */
+								step_framerate = "1";
+								default_framerate = "28000000";	/* must be <= max_framerate */
+								min_exp_time = "78";	/* us (7 lines x 11.167 us) */
+								max_exp_time = "35000";	/* us (FLL-22 ceiling is 35465 us) */
+								step_exp_time = "1";
+								default_exp_time = "34000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <34000>;	/* 60 mm */
+								nexell,s60mm-gain     = <400>;	/* 60 mm, x4 (gain_factor 100) */
+								nexell,s20mm-exp-time = <34000>;	/* 20 mm */
+								nexell,s20mm-gain     = <2300>;	/* 20 mm, x23 */
+								embedded_metadata_height = "0";
+							};
+
+							mode4 { /* S5K3LU_MODE_1280X960 (RAW10, 60 fps) */
+								mclk_khz = "19200";	/* must equal S5K3LU_MCLK_KHZ */
+								num_lanes = "4";
+								tegra_sinterface = "serial_c";
+								phy_mode = "DPHY";
+								discontinuous_clk = "no";
+								dpcm_enable = "false";
+								cil_settletime = "0";
+								active_w = "1280";
+								active_h = "960";
+								mode_type = "bayer";
+								pixel_phase = "grbg";
+								csi_pixel_bit_depth = "10";
+								dynamic_pixel_bit_depth = "10";
+								readout_orientation = "0";
+								line_length = "12500";	/* must equal 0x0342 in the mode table */
+								inherent_gain = "1";
+								pix_clk_hz = "840000000";	/* binned modes; must match the mode table */
+								serdes_pix_clk_hz = "1000000000";	/* 2000 Mbps/lane x 4 / 10; S5K3LU_CSI_TX_RATE; >= pix_clk_hz */
+								gain_factor = "100";
+								framerate_factor = "1000000";
+								exposure_factor = "1000000";
+								min_gain_val = "100";
+								max_gain_val = "6400";
+								step_gain_val = "1";
+								default_gain = "600";	/* measured; keep equal to s60mm-gain */
+								min_hdr_ratio = "1";
+								max_hdr_ratio = "1";
+								min_framerate = "6000000";	/* below this line_length overflows 16 bit */
+								max_framerate = "60000000";	/* 60.00 fps = 840.00e6 / (12500 x 1120) */
+								step_framerate = "1";
+								default_framerate = "60000000";	/* must be <= max_framerate */
+								min_exp_time = "104";	/* us (7 lines x 14.881 us) */
+								max_exp_time = "16000";	/* us (FLL-22 ceiling is 16339 us) */
+								step_exp_time = "1";
+								default_exp_time = "16000";	/* us, measured; keep equal to s60mm-exp-time */
+								/* measured at this mode's default fps; keep both nodes identical */
+								nexell,s60mm-exp-time = <16000>;	/* 60 mm */
+								nexell,s60mm-gain     = <600>;	/* 60 mm, x6 (gain_factor 100) */
+								nexell,s20mm-exp-time = <16000>;	/* 20 mm */
+								nexell,s20mm-gain     = <3000>;	/* 20 mm, x30 */
+								embedded_metadata_height = "0";
+							};
+
+
+							ports {
+								#address-cells = <1>;
+								#size-cells = <0>;
+								port@0 {
+									reg = <0>;
+									s5k3lu_out1: endpoint {
+										status = "okay";
+										port-index = <2>;
+										bus-width = <4>;
+										remote-endpoint = <&s5k3lu_csi_in1>;
+									};
+								};
+							};
+						};
+					};
+				};
+
+				gpio@2200000 {
+					camera-control-output-low {
+						gpio-hog;
+						output-low;
+						gpios = <CAM0_RST 0>;
+						label = "cam0-rst";
+					};
+				};
+
+				gpio@6000d000 {
+					camera-control-output-low {
+						gpio-hog;
+						output-low;
+						gpios = <CAM1_PWDN 0 CAM0_PWDN 0>;
+						label = "cam1-pwdn", "cam0-pwdn";
+					};
+				};
+			};
+		};
+	};
+};

@@ -1,0 +1,17 @@
+# Build output (build_camera.sh, package.sh)
+/out/
+
+# Build artifacts
+*.o
+*.ko
+*.cmd
+*.mod
+*.mod.c
+modules.order
+Module.symvers
+
+# Editor / tooling scratch
+.vscode/
+.idea/
+*.swp
+*~
